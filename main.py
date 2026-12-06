@@ -16,6 +16,13 @@ client = OpenAI(
     api_key = api_key,
 )
 
+def request_completion(messages: list):
+    return client.chat.completions.create(
+        model="openrouter/free",
+        messages=messages,
+        tools=available_functions,
+    )
+
 def main():
     parser = argparse.ArgumentParser(description="Chatbot")
     parser.add_argument("user_prompt", type=str, help="User prompt")
@@ -25,35 +32,45 @@ def main():
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": args.user_prompt},
-
     ]
 
-    response = client.chat.completions.create(
-    model="openrouter/free",
-    messages=messages,
-    tools=available_functions
-)
-
-    if response.usage is None:
-        raise RuntimeError("API request failed or did not return token usage statistics.")
-    
     if args.verbose:
         print(f"User prompt: {args.user_prompt}")
-        print(f"Prompt tokens: {response.usage.prompt_tokens}")
-        print(f"Response tokens: {response.usage.completion_tokens}")
-    
-    message = response.choices[0].message
-    if message.tool_calls:
-        for tool_call in message.tool_calls:
-            result_message = call_function(tool_call, verbose=args.verbose)
-            if not result_message.get("content"):
-                raise RuntimeError(
-                    f"Tool call '{tool_call.function.name}' returned empty content."
-                )
-            if args.verbose:
-                print(f"-> {result_message['content']}")
-    else:
-        print(message.content)
+
+    for _ in range(20):
+        response = request_completion(messages)
+
+        if response.usage is None:
+            raise RuntimeError(
+                "API request failed or did not return token usage statistics."
+            )
+
+        if args.verbose:
+            print(f"Prompt tokens: {response.usage.prompt_tokens}")
+            print(f"Response tokens: {response.usage.completion_tokens}")
+
+        message = response.choices[0].message
+        messages.append(message)
+
+        if message.tool_calls:
+            for tool_call in message.tool_calls:
+                result_message = call_function(tool_call, verbose=args.verbose)
+                if not result_message.get("content"):
+                    raise RuntimeError(
+                        f"Tool call '{tool_call.function.name}' returned empty content."
+                    )
+                if args.verbose:
+                    print(f"-> {result_message['content']}")
+                messages.append(result_message)
+        else:
+            print(message.content)
+            return
+
+    print(
+        "Error: Reached maximum of 20 iterations without producing a final response."
+    )
+    sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
